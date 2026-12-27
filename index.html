@@ -27,7 +27,7 @@ const URL_ = 'https://bwfmyvniclhmsyekasue.supabase.co';
 const KEY = 'sb_publishable_XV9vkNHVqB-lEc0AuREp8w_7uegNu-u';
 
 const db = supabase.createClient(URL_, KEY);
-const SCHOOLS = {'5':'Школа 5','24':'Школа 24','29':'Школа 29','19':'Школа 19','17':'Лицей 17'};
+let SCHOOLS = {}, admin = false;
 let school = null, kind = 'chat', timer, last = '';
 const $ = id => document.getElementById(id);
 function el(tag, text, cls, onclick){
@@ -63,26 +63,57 @@ function auth(){
   $('main').append(box, note);
 }
 
-function home(){
+async function home(){
   clear();
-  $('head').append(el('h1','Выбери школу'), el('button','Выйти','',async()=>{await db.auth.signOut();auth()}));
+  const [list, adm] = await Promise.all([db.from('schools').select('id,name').neq('id','all').order('name'), db.rpc('is_admin')]);
+  if(list.error) alert(list.error.message);
+  admin = adm.data === true;
+  const mine = await db.from('profiles').select('school').maybeSingle();
+  if(mine.error && !admin) alert(mine.error.message);
+  const my = mine.data && mine.data.school;
+  clear();
+  $('head').append(el('h1',my?'Твоя школа':'Выбери школу'), el('button','Выйти','',async()=>{await db.auth.signOut();auth()}));
   const box = el('div','','col');
-  for(const [id,n] of Object.entries(SCHOOLS)) box.append(el('button',n,'school',()=>{school=id;kind='chat';room()}));
+  SCHOOLS = {};
+  for(const {id,name} of list.data||[]){
+    SCHOOLS[id] = name;
+    if(admin || !my || my===id) box.append(el('button',name,'school',async()=>{
+      if(!admin && !my){
+        if(!confirm('Выбрать «'+name+'»? Поменять потом нельзя!')) return;
+        if(!confirm('Ты ТОЧНО учишься в «'+name+'»? Это последнее предупреждение.')) return;
+        const {error} = await db.from('profiles').insert({school:id});
+        if(error) return alert(error.message);
+        await home();
+      }
+      school=id;kind='chat';room();
+    }));
+    if(admin) box.append(el('button','Удалить: '+name,'',async()=>{
+      if(!confirm('Удалить «'+name+'» со всеми сообщениями?')) return;
+      const {error} = await db.from('schools').delete().eq('id',id);
+      error ? alert(error.message) : home();
+    }));
+  }
   box.append(el('button','Предложка (общая)','go',()=>{school='all';kind='idea';room()}));
+  if(admin) box.append(el('button','+ Добавить школу','',async()=>{
+    const name = (prompt('Название школы')||'').trim();
+    if(!name) return;
+    const {error} = await db.from('schools').insert({name});
+    error ? alert(error.message) : home();
+  }));
   $('main').append(box);
 }
 
 function room(){
   clear();
   $('head').append(el('button','Назад','',home), el('h1',school==='all'?'Предложка':SCHOOLS[school]));
-  if(school!=='all') for(const [k,n] of [['chat','Общение'],['order','Заказы']])
+  if(school!=='all') for(const [k,n] of [['chat','Общение'],['order','Заказы'],['idea','Предложка']])
     $('tabs').append(el('button',n,k===kind?'on':'',()=>{kind=k;room()}));
   const input = el('input'); input.maxLength = 500;
   input.placeholder = kind==='order' ? 'Что заказать? (анонимно)' : 'Сообщение';
   const send = el('button','Отправить','go',async()=>{
     const text = input.value.trim(); if(!text) return;
     send.disabled = true;
-    const {error} = await db.from('messages').insert({school,kind,text});
+    const {error} = await db.from('messages').insert({school:kind==='idea'?'all':school,kind,text});
     send.disabled = false;
     if(error) return alert(error.message);
     input.value=''; load();
@@ -94,7 +125,7 @@ function room(){
 async function load(){
   const where = school+kind;
   const {data,error} = await db.from('messages').select('id,school,kind,text,author,done,video,created_at')
-    .eq('school',school).eq('kind',kind).order('id',{ascending:false}).limit(100);
+    .eq('school',kind==='idea'?'all':school).eq('kind',kind).order('id',{ascending:false}).limit(100);
   if(error || where!==school+kind) return;
   const sig = JSON.stringify(data); if(sig===last) return; last = sig;
   const m = $('main'), bottom = m.scrollHeight-m.scrollTop-m.clientHeight < 80 || !m.children.length;
@@ -110,6 +141,11 @@ async function load(){
       else r.append(el('button','Сделано (прикрепить видео)','',()=>finish(x.id)));
     }
     r.append(el('button','Пожаловаться','',async()=>{await db.from('reports').insert({msg_id:x.id});alert('Жалоба отправлена')}));
+    if(admin) r.append(el('button','Удалить','',async()=>{
+      if(!confirm('Удалить сообщение?')) return;
+      const {error} = await db.from('messages').delete().eq('id',x.id);
+      error ? alert(error.message) : load();
+    }));
     d.append(r); m.append(d);
   }
   if(bottom) m.scrollTop = m.scrollHeight;
