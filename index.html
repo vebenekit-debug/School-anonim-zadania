@@ -23,8 +23,8 @@ footer{display:flex;gap:8px;padding:8px 16px}
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script>
 // ВСТАВЬ СВОИ ДАННЫЕ ИЗ SUPABASE
-const URL_ = 'https://ТВОЙ-ПРОЕКТ.supabase.co';
-const KEY = 'ТВОЙ-ANON-KEY';
+const URL_ = 'https://bwfmyvniclhmsyekasue.supabase.co';
+const KEY = 'sb_publishable_XV9vkNHVqB-lEc0AuREp8w_7uegNu-u';
 
 const db = supabase.createClient(URL_, KEY);
 const SCHOOLS = {'5':'Школа 5','24':'Школа 24','29':'Школа 29','19':'Школа 19','17':'Лицей 17'};
@@ -42,15 +42,25 @@ function auth(){
   const box = el('div','','col');
   const mk = (ph,type)=>{const i=el('input');i.placeholder=ph;i.type=type;box.append(i);return i};
   const name = mk('Ник (только для регистрации)','text'), mail = mk('Email','email'), pass = mk('Пароль, от 6 символов','password');
+  const note = el('p');
+  const say = t => note.textContent = t;
   const run = async reg => {
-    if(reg && !name.value.trim()) return alert('Придумай ник');
     const c = {email:mail.value.trim(), password:pass.value};
-    const {error} = reg ? await db.auth.signUp({...c, options:{data:{name:name.value.trim().slice(0,20)}}})
-                        : await db.auth.signInWithPassword(c);
-    error ? alert(error.message) : home();
+    if(reg && !name.value.trim()) return say('Придумай ник в первом поле');
+    if(!c.email || c.password.length<6) return say('Нужны email и пароль от 6 символов');
+    say('Подключаюсь...');
+    const slow = setTimeout(()=>say('Сервер не отвечает. Проверь интернет или открой в другом браузере'),10000);
+    try{
+      const {data,error} = reg ? await db.auth.signUp({...c, options:{data:{name:name.value.trim().slice(0,20)}}})
+                               : await db.auth.signInWithPassword(c);
+      if(error) say('Ошибка: '+error.message);
+      else if(!data.session) say('Выключи Confirm email в Supabase и зарегистрируйся с другим email');
+      else home();
+    }catch(e){ say('Ошибка: '+e.message) }
+    clearTimeout(slow);
   };
   box.append(el('button','Войти','go',()=>run(false)), el('button','Зарегистрироваться','',()=>run(true)));
-  $('main').append(box);
+  $('main').append(box, note);
 }
 
 function home(){
