@@ -1,0 +1,132 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#14202b"><title>Школьные заказы</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#14202b;color:#e8eef2;font:16px system-ui,sans-serif;height:100dvh;display:flex;flex-direction:column;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+header{display:flex;gap:12px;align-items:center;padding:12px 16px}h1{font-size:20px;margin:0;flex:1}
+main{flex:1;overflow:auto;padding:0 16px 16px}
+input,button{font:inherit;color:inherit;border:0;border-radius:10px;padding:12px;background:#213241}
+input{width:100%;min-width:0}button{cursor:pointer}
+.go{background:#ffd34e;color:#14202b;font-weight:600}
+.col{display:flex;flex-direction:column;gap:10px}
+.school{text-align:left;font-size:22px;font-weight:700;padding:18px;border-left:5px solid #ffd34e}
+.tabs{display:flex;gap:8px;padding:0 16px 10px}.tabs button{flex:1}.tabs .on{background:#e8eef2;color:#14202b}
+.msg{background:#213241;border-radius:12px;padding:10px 12px;margin-bottom:8px;overflow-wrap:anywhere}
+.msg small{color:#9fb3c2;display:block}.msg video{width:100%;margin-top:8px;border-radius:8px}
+.row{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}.row button{background:#2d4354;padding:7px 10px;font-size:14px}
+.done{border-left:4px solid #5fd08a}.todo{border-left:4px solid #ffd34e}
+footer{display:flex;gap:8px;padding:8px 16px}
+</style></head><body>
+<header id="head"></header><div id="tabs" class="tabs"></div><main id="main"></main><footer id="foot"></footer>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+// ВСТАВЬ СВОИ ДАННЫЕ ИЗ SUPABASE
+const URL_ = 'https://ТВОЙ-ПРОЕКТ.supabase.co';
+const KEY = 'ТВОЙ-ANON-KEY';
+
+const db = supabase.createClient(URL_, KEY);
+const SCHOOLS = {'5':'Школа 5','24':'Школа 24','29':'Школа 29','19':'Школа 19','17':'Лицей 17'};
+let school = null, kind = 'chat', timer, last = '';
+const $ = id => document.getElementById(id);
+function el(tag, text, cls, onclick){
+  const e = document.createElement(tag);
+  if(text) e.textContent = text; if(cls) e.className = cls; if(onclick) e.onclick = onclick;
+  return e;
+}
+function clear(){ clearInterval(timer); last=''; ['head','tabs','main','foot'].forEach(i=>$(i).replaceChildren()); }
+
+function auth(){
+  clear(); $('head').append(el('h1','Вход'));
+  const box = el('div','','col');
+  const mk = (ph,type)=>{const i=el('input');i.placeholder=ph;i.type=type;box.append(i);return i};
+  const name = mk('Ник (только для регистрации)','text'), mail = mk('Email','email'), pass = mk('Пароль, от 6 символов','password');
+  const run = async reg => {
+    if(reg && !name.value.trim()) return alert('Придумай ник');
+    const c = {email:mail.value.trim(), password:pass.value};
+    const {error} = reg ? await db.auth.signUp({...c, options:{data:{name:name.value.trim().slice(0,20)}}})
+                        : await db.auth.signInWithPassword(c);
+    error ? alert(error.message) : home();
+  };
+  box.append(el('button','Войти','go',()=>run(false)), el('button','Зарегистрироваться','',()=>run(true)));
+  $('main').append(box);
+}
+
+function home(){
+  clear();
+  $('head').append(el('h1','Выбери школу'), el('button','Выйти','',async()=>{await db.auth.signOut();auth()}));
+  const box = el('div','','col');
+  for(const [id,n] of Object.entries(SCHOOLS)) box.append(el('button',n,'school',()=>{school=id;kind='chat';room()}));
+  box.append(el('button','Предложка (общая)','go',()=>{school='all';kind='idea';room()}));
+  $('main').append(box);
+}
+
+function room(){
+  clear();
+  $('head').append(el('button','Назад','',home), el('h1',school==='all'?'Предложка':SCHOOLS[school]));
+  if(school!=='all') for(const [k,n] of [['chat','Общение'],['order','Заказы']])
+    $('tabs').append(el('button',n,k===kind?'on':'',()=>{kind=k;room()}));
+  const input = el('input'); input.maxLength = 500;
+  input.placeholder = kind==='order' ? 'Что заказать? (анонимно)' : 'Сообщение';
+  const send = el('button','Отправить','go',async()=>{
+    const text = input.value.trim(); if(!text) return;
+    send.disabled = true;
+    const {error} = await db.from('messages').insert({school,kind,text});
+    send.disabled = false;
+    if(error) return alert(error.message);
+    input.value=''; load();
+  });
+  $('foot').append(input,send);
+  load(); timer = setInterval(load,5000);
+}
+
+async function load(){
+  const where = school+kind;
+  const {data,error} = await db.from('messages').select('id,school,kind,text,author,done,video,created_at')
+    .eq('school',school).eq('kind',kind).order('id',{ascending:false}).limit(100);
+  if(error || where!==school+kind) return;
+  const sig = JSON.stringify(data); if(sig===last) return; last = sig;
+  const m = $('main'), bottom = m.scrollHeight-m.scrollTop-m.clientHeight < 80 || !m.children.length;
+  m.replaceChildren();
+  if(!data.length) m.append(el('p','Пока пусто. Напиши первым.'));
+  for(const x of data.reverse()){
+    const d = el('div','','msg'+(x.kind==='order'?(x.done?' done':' todo'):''));
+    d.append(el('small',(x.author||'Аноним')+', '+new Date(x.created_at).toLocaleString('ru')), el('div',x.text));
+    const r = el('div','','row');
+    if(x.kind==='order'){
+      r.append(el('span',x.done?'Сделано':'Не сделано'));
+      if(x.done) r.append(el('button','Смотреть видео','',e=>watch(x,d,e.target)));
+      else r.append(el('button','Сделано (прикрепить видео)','',()=>finish(x.id)));
+    }
+    r.append(el('button','Пожаловаться','',async()=>{await db.from('reports').insert({msg_id:x.id});alert('Жалоба отправлена')}));
+    d.append(r); m.append(d);
+  }
+  if(bottom) m.scrollTop = m.scrollHeight;
+}
+
+function finish(id){
+  const f = el('input'); f.type='file'; f.accept='video/*';
+  f.onchange = async()=>{
+    const file = f.files[0]; if(!file) return;
+    if(!file.type.startsWith('video/')) return alert('Нужно видео');
+    if(file.size > 50*1024*1024) return alert('Видео больше 50 МБ, сними короче');
+    alert('Нажми ОК и подожди, видео загружается');
+    const path = id+'/'+Date.now()+'.'+(file.name.split('.').pop()||'mp4');
+    let {error} = await db.storage.from('videos').upload(path,file);
+    if(!error) ({error} = await db.rpc('mark_done',{msg:id, path}));
+    error ? alert(error.message) : load();
+  };
+  f.click();
+}
+
+async function watch(x,box,btn){
+  const {data,error} = await db.storage.from('videos').createSignedUrl(x.video,3600);
+  if(error) return alert(error.message);
+  const v = el('video'); v.src=data.signedUrl; v.controls=true; v.playsInline=true;
+  box.append(v); btn.remove(); clearInterval(timer);
+  timer = setInterval(()=>{ if(!v.isConnected || v.paused) load() },15000);
+}
+
+db.auth.getSession().then(({data})=> data.session ? home() : auth());
+</script></body></html>
